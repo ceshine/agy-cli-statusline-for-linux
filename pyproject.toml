@@ -17,6 +17,7 @@ agy-statusline = "agy_statusline.cli:main"
 dev = [
     "pytest",
     "ipython",
+    "ruff>=0.17.5",
 ]
 
 [tool.hatch.build.targets.wheel]

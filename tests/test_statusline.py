@@ -6,17 +6,21 @@ import subprocess
 from unittest.mock import patch, MagicMock
 
 from agy_statusline.cli import render_statusline
-from agy_statusline.theme import pct_color, DARK_THEME, LIGHT_THEME, build_theme, detect_theme
+from agy_statusline.theme import pct_color, DARK_THEME, mode_color, LIGHT_THEME, build_theme, detect_theme
 from agy_statusline.models import StatusData, RateLimitWindow
 from agy_statusline.parser import parse_status_data
-from agy_statusline.constants import ICON_WARN
+from agy_statusline.constants import ICON_MODE, ICON_WARN, ICON_SANDBOX
 from agy_statusline.formatters import (
+    cost_str,
     tokens_str,
     build_line1,
     build_line2,
+    format_cost,
+    sandbox_str,
     shorten_dir,
     git_info_str,
     format_tokens,
+    agent_mode_str,
     context_bar_str,
     format_countdown,
     usage_segment_str,
@@ -221,7 +225,7 @@ def test_git_info_str_subprocess_and_fallback() -> None:
 
 
 def test_build_lines_and_render_statusline() -> None:
-    """Verify full two-line output structure and omission of cost."""
+    """Verify full two-line output structure including agent mode, sandbox, and cost."""
     payload = {
         "model": {"id": "gemini-4-argon", "display_name": "Gemini 4 Argon (Medium)", "effort": "medium"},
         "workspace": {"current_dir": "/home/user/projects/agy-cli"},
@@ -233,6 +237,9 @@ def test_build_lines_and_render_statusline() -> None:
             "gemini-5h": {"remaining_fraction": 0.8, "reset_in_seconds": 3600},
             "gemini-argon-wtu-weekly": {"remaining_fraction": 0.9, "reset_in_seconds": 172800},
         },
+        "cycle_mode": "auto",
+        "sandbox": {"enabled": True},
+        "cost": {"total_usd": 0.4213, "subagent_usd": 0, "estimated": False},
         "vim": {"mode": "NORMAL"},
     }
     with patch("agy_statusline.formatters.subprocess.run", side_effect=OSError("no git")):
@@ -242,9 +249,18 @@ def test_build_lines_and_render_statusline() -> None:
     assert len(lines) == 2
     assert "Gemini 4 Argon (Medium)" in lines[0]
     assert "(medium)" not in lines[0]
+    assert f"{ICON_MODE} auto" in lines[0]
+    assert f"{ICON_SANDBOX} sandbox:on" in lines[0]
     assert "25%" in lines[0]
     assert "in:2.0k out:400" in lines[0]
-    assert "$" not in lines[0]
+    assert "$0.42" in lines[0]
+    assert (
+        lines[0].index("Gemini 4 Argon (Medium)")
+        < lines[0].index(f"{ICON_MODE} auto")
+        < lines[0].index(f"{ICON_SANDBOX} sandbox:on")
+        < lines[0].index("25%")
+        < lines[0].index("$0.42")
+    )
 
     assert "5h 20% (1h)" in lines[1]
     assert "7d 10% (2d0h)" in lines[1]
@@ -317,3 +333,80 @@ def test_parser_invalid_reset_and_non_finite_floats() -> None:
     assert data.five_hour.reset_in_seconds is None
     assert data.five_hour.resets_at == "2026-11-14T12:00:00Z"
     assert data.seven_day is None
+
+
+def test_agent_mode_parsing_and_formatting() -> None:
+    """Verify cycle_mode parsing, color selection, and Line 1 formatting."""
+    assert parse_status_data({"cycle_mode": "auto"}).agent_mode == "auto"
+    assert parse_status_data({"cycle_mode": " accept-edits "}).agent_mode == "accept-edits"
+    assert parse_status_data({"cycle_mode": "plan"}).agent_mode == "plan"
+    assert parse_status_data({}).agent_mode == ""
+    assert parse_status_data({"cycle_mode": None}).agent_mode == ""
+    assert parse_status_data({"cycle_mode": 123}).agent_mode == ""
+
+    assert mode_color("", DARK_THEME) == DARK_THEME.dim
+    assert mode_color("default", DARK_THEME) == DARK_THEME.dim
+    assert mode_color("auto", DARK_THEME) == DARK_THEME.yellow
+    assert mode_color("accept-edits", DARK_THEME) == DARK_THEME.vim
+    assert mode_color("plan", DARK_THEME) == DARK_THEME.green
+    assert mode_color("custom", DARK_THEME) == DARK_THEME.fg
+
+    assert strip_ansi(agent_mode_str("", DARK_THEME)) == f"{ICON_MODE} default"
+    assert strip_ansi(agent_mode_str("accept-edits", LIGHT_THEME)) == f"{ICON_MODE} accept-edits"
+
+    line1_default = strip_ansi(build_line1(StatusData(model_name="Gemini", agent_mode=""), DARK_THEME))
+    assert f"{ICON_MODE} default" in line1_default
+
+    line1_plan = strip_ansi(build_line1(StatusData(model_name="Gemini", agent_mode="plan"), DARK_THEME))
+    assert f"{ICON_MODE} plan" in line1_plan
+
+
+def test_cost_parsing_and_formatting() -> None:
+    """Verify cost.total_usd parsing, formatting, and omission when absent or invalid."""
+    assert parse_status_data({"cost": {"total_usd": 0.4213}}).cost_usd == 0.4213
+    assert parse_status_data({"cost": {"total_usd": 0}}).cost_usd == 0.0
+    assert parse_status_data({"cost": {"total_usd": -1.5}}).cost_usd == 0.0
+    assert parse_status_data({}).cost_usd is None
+    assert parse_status_data({"cost": None}).cost_usd is None
+    assert parse_status_data({"cost": {"total_usd": None}}).cost_usd is None
+    assert parse_status_data({"cost": {"total_usd": True}}).cost_usd is None
+    assert parse_status_data({"cost": {"total_usd": float("nan")}}).cost_usd is None
+    assert parse_status_data({"cost": {"total_usd": float("inf")}}).cost_usd is None
+    assert parse_status_data({"cost": {"total_usd": 10**400}}).cost_usd is None
+    assert parse_status_data({"cost": {"total_usd": "invalid"}}).cost_usd is None
+
+    assert format_cost(0.0) == "$0.00"
+    assert format_cost(0.4213) == "$0.42"
+    assert format_cost(12.346) == "$12.35"
+    assert format_cost(-0.5) == "$0.00"
+    assert strip_ansi(cost_str(1.5, DARK_THEME)) == "$1.50"
+
+    line1_no_cost = strip_ansi(build_line1(StatusData(model_name="Gemini"), DARK_THEME))
+    assert "$" not in line1_no_cost
+
+    line1_with_cost = strip_ansi(build_line1(StatusData(model_name="Gemini", cost_usd=0.4213), DARK_THEME))
+    assert line1_with_cost.endswith("$0.42")
+
+
+def test_sandbox_parsing_and_formatting() -> None:
+    """Verify sandbox.enabled parsing, formatting, and placement in Line 1."""
+    assert parse_status_data({"sandbox": {"enabled": True}}).sandbox_enabled is True
+    assert parse_status_data({"sandbox": {"enabled": False}}).sandbox_enabled is False
+    assert parse_status_data({}).sandbox_enabled is None
+    assert parse_status_data({"sandbox": None}).sandbox_enabled is None
+    assert parse_status_data({"sandbox": {"enabled": "true"}}).sandbox_enabled is None
+
+    assert strip_ansi(sandbox_str(True, DARK_THEME)) == f"{ICON_SANDBOX} sandbox:on"
+    assert strip_ansi(sandbox_str(False, LIGHT_THEME)) == f"{ICON_SANDBOX} sandbox:off"
+    assert DARK_THEME.green in sandbox_str(True, DARK_THEME)
+    assert DARK_THEME.dim in sandbox_str(False, DARK_THEME)
+
+    line1_no_sandbox = strip_ansi(build_line1(StatusData(model_name="Gemini", agent_mode="auto"), DARK_THEME))
+    assert "sandbox" not in line1_no_sandbox
+
+    line1_sandbox_off = strip_ansi(
+        build_line1(StatusData(model_name="Gemini", agent_mode="auto", sandbox_enabled=False), DARK_THEME)
+    )
+    parts = [part.strip() for part in line1_sandbox_off.split("│")]
+    assert parts[1] == f"{ICON_MODE} auto"
+    assert parts[2] == f"{ICON_SANDBOX} sandbox:off"

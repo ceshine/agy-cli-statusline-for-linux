@@ -58,6 +58,7 @@ When multiple valid approaches exist, choose based on:
 
 ### CLI & User Interface
 
+- **Run Scripts/Tools:** Always prefix runtime commands with `uv run` (e.g., `uv run python main.py`, `uv run pytest`).
 - **Typer:** Use `typer` for creating CLI applications. Organize commands logically using sub-commands if necessary.
 - **Rich:** Use `rich` for formatting terminal output (tables, progress bars, colors) to provide a better user experience.
 - **Progress Bars:** Use `tqdm` or `rich.progress` for long-running loops.

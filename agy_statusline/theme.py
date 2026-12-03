@@ -94,3 +94,25 @@ def pct_color(pct: float, theme: Theme) -> str:
     if pct >= 70.0:
         return theme.yellow
     return theme.green
+
+
+def mode_color(agent_mode: str, theme: Theme) -> str:
+    """Return the ANSI color code corresponding to an agent execution mode.
+
+    Args:
+        agent_mode (str): Active agent mode (e.g., ``"auto"``, ``"accept-edits"``, ``"plan"``, or ``""``/``"default"``).
+        theme (Theme): Active color theme.
+
+    Returns:
+        str: ANSI escape sequence for the mode badge.
+    """
+    normalized = agent_mode.strip().lower()
+    if not normalized or normalized == "default":
+        return theme.dim
+    if normalized == "auto":
+        return theme.yellow
+    if normalized == "accept-edits":
+        return theme.vim
+    if normalized == "plan":
+        return theme.green
+    return theme.fg

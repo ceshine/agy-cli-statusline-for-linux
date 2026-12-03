@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from datetime import UTC, datetime
 
-from agy_statusline.theme import pct_color
+from agy_statusline.theme import pct_color, mode_color
 from agy_statusline.models import Theme, StatusData, RateLimitWindow
 from agy_statusline.constants import (
     RESET,
@@ -14,10 +14,12 @@ from agy_statusline.constants import (
     ICON_GIT,
     ICON_VIM,
     BAR_EMPTY,
+    ICON_MODE,
     ICON_WARN,
     BAR_FILLED,
     ICON_MODEL,
     BAR_SEGMENTS,
+    ICON_SANDBOX,
 )
 
 
@@ -293,8 +295,66 @@ def git_info_str(
     return f"{color}{ICON_GIT} {branch}{suffix}{RESET}"
 
 
+def agent_mode_str(agent_mode: str, theme: Theme) -> str:
+    """Format the active agent execution mode segment.
+
+    Defaults to ``"default"`` when ``agent_mode`` is empty (as ``agy`` omits
+    ``cycle_mode`` in default mode).
+
+    Args:
+        agent_mode (str): Active agent mode from ``cycle_mode`` (e.g., ``"auto"``, ``"accept-edits"``, ``"plan"``).
+        theme (Theme): Active color theme.
+
+    Returns:
+        str: ANSI-formatted agent mode segment.
+    """
+    label = agent_mode.strip() or "default"
+    color = mode_color(label, theme)
+    return f"{color}{ICON_MODE} {label}{RESET}"
+
+
+def format_cost(cost_usd: float) -> str:
+    """Format a USD cost value as a compact dollar string.
+
+    Args:
+        cost_usd (float): Cost in US dollars.
+
+    Returns:
+        str: Formatted dollar string (e.g., ``"$0.42"``).
+    """
+    return f"${max(0.0, cost_usd):.2f}"
+
+
+def cost_str(cost_usd: float, theme: Theme) -> str:
+    """Format an ANSI-colored cost segment.
+
+    Args:
+        cost_usd (float): Cost in US dollars.
+        theme (Theme): Active color theme.
+
+    Returns:
+        str: ANSI-formatted cost segment string.
+    """
+    return f"{theme.fg}{format_cost(cost_usd)}{RESET}"
+
+
+def sandbox_str(sandbox_enabled: bool, theme: Theme) -> str:
+    """Format the terminal sandbox status segment.
+
+    Args:
+        sandbox_enabled (bool): Whether the terminal sandbox is active.
+        theme (Theme): Active color theme.
+
+    Returns:
+        str: ANSI-formatted sandbox status segment.
+    """
+    if sandbox_enabled:
+        return f"{theme.green}{ICON_SANDBOX} sandbox:on{RESET}"
+    return f"{theme.dim}{ICON_SANDBOX} sandbox:off{RESET}"
+
+
 def build_line1(data: StatusData, theme: Theme) -> str:
-    """Build Line 1: Model | Context Bar (16 segs) | Tokens.
+    """Build Line 1: Model | Agent Mode | Sandbox | Context Bar (16 segs) | Tokens | Cost.
 
     Args:
         data (StatusData): Parsed status data.
@@ -305,9 +365,16 @@ def build_line1(data: StatusData, theme: Theme) -> str:
     """
     sep = f" {theme.sep}│{RESET} "
     model_seg = f"{theme.model}{ICON_MODEL} {data.model_name}{RESET}"
+    mode_seg = agent_mode_str(data.agent_mode, theme)
     ctx_seg = f"{theme.dim}{ICON_CTX}{RESET} {context_bar_str(data.used_percentage, theme)}"
     tok_seg = tokens_str(data, theme)
-    return sep.join([model_seg, ctx_seg, tok_seg])
+    segments = [model_seg, mode_seg]
+    if data.sandbox_enabled is not None:
+        segments.append(sandbox_str(data.sandbox_enabled, theme))
+    segments.extend([ctx_seg, tok_seg])
+    if data.cost_usd is not None:
+        segments.append(cost_str(data.cost_usd, theme))
+    return sep.join(segments)
 
 
 def build_line2(data: StatusData, theme: Theme, now: float | None = None) -> str:

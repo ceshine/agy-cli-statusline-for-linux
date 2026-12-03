@@ -53,6 +53,9 @@ class StatusData:
         vcs_branch (str): Fallback VCS branch name from stdin payload.
         vcs_dirty (bool): Fallback VCS dirty flag from stdin payload.
         vim_mode (str): Active Vim/editor mode indicator, if any.
+        agent_mode (str): Active agent execution mode from ``cycle_mode`` (empty in default mode).
+        sandbox_enabled (bool | None): Whether the terminal sandbox is enabled (``sandbox.enabled``), if reported.
+        cost_usd (float | None): Estimated session cost in USD (``cost.total_usd``), if reported.
     """
 
     model_name: str = "?"
@@ -68,6 +71,9 @@ class StatusData:
     vcs_branch: str = ""
     vcs_dirty: bool = False
     vim_mode: str = ""
+    agent_mode: str = ""
+    sandbox_enabled: bool | None = None
+    cost_usd: float | None = None
 
 
 @dataclass(frozen=True)

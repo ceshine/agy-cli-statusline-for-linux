@@ -49,6 +49,24 @@ def _as_int(value: Any, default: int = 0) -> int:
     return default if parsed is None else parsed
 
 
+def _as_optional_float(value: Any) -> float | None:
+    """Safely convert a value to a finite float, returning ``None`` on failure.
+
+    Args:
+        value (Any): Value to convert.
+
+    Returns:
+        float | None: Converted finite float, or ``None`` if conversion fails or value is non-finite.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except TypeError, ValueError, OverflowError:
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
 def _as_float(value: Any, default: float = 0.0) -> float:
     """Safely convert a value to a finite float, returning default on failure.
 
@@ -59,13 +77,8 @@ def _as_float(value: Any, default: float = 0.0) -> float:
     Returns:
         float: Converted finite float or default.
     """
-    if value is None or isinstance(value, bool):
-        return default
-    try:
-        parsed = float(value)
-    except TypeError, ValueError:
-        return default
-    return parsed if math.isfinite(parsed) else default
+    parsed = _as_optional_float(value)
+    return default if parsed is None else parsed
 
 
 def _clamp_pct(pct: float) -> float:
@@ -101,14 +114,8 @@ def _select_quota_bucket(quota: dict[str, Any], candidate_keys: list[str]) -> Ra
             continue
         if bucket.get("disabled"):
             continue
-        remaining = bucket.get("remaining_fraction")
-        if remaining is None or isinstance(remaining, bool):
-            continue
-        try:
-            remaining_val = float(remaining)
-        except TypeError, ValueError:
-            continue
-        if not math.isfinite(remaining_val):
+        remaining_val = _as_optional_float(bucket.get("remaining_fraction"))
+        if remaining_val is None:
             continue
         used_pct = _clamp_pct((1.0 - remaining_val) * 100.0)
 
@@ -229,6 +236,17 @@ def parse_status_data(payload: dict[str, Any]) -> StatusData:
     vim = _as_dict(payload.get("vim"))
     vim_mode = str(vim.get("mode") or "")
 
+    raw_cycle_mode = payload.get("cycle_mode")
+    agent_mode = raw_cycle_mode.strip() if isinstance(raw_cycle_mode, str) else ""
+
+    sandbox = _as_dict(payload.get("sandbox"))
+    raw_sandbox_enabled = sandbox.get("enabled")
+    sandbox_enabled = raw_sandbox_enabled if isinstance(raw_sandbox_enabled, bool) else None
+
+    cost = _as_dict(payload.get("cost"))
+    raw_cost_usd = _as_optional_float(cost.get("total_usd"))
+    cost_usd = max(0.0, raw_cost_usd) if raw_cost_usd is not None else None
+
     return StatusData(
         model_name=model_name,
         model_id=model_id,
@@ -243,4 +261,7 @@ def parse_status_data(payload: dict[str, Any]) -> StatusData:
         vcs_branch=vcs_branch,
         vcs_dirty=vcs_dirty,
         vim_mode=vim_mode,
+        agent_mode=agent_mode,
+        sandbox_enabled=sandbox_enabled,
+        cost_usd=cost_usd,
     )
